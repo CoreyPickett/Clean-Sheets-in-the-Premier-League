@@ -1,0 +1,682 @@
+---
+title: "Clean Sheets in the Premier League"
+author: "Corey Pickett"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(fig.align = "center")
+knitr::opts_chunk$set(
+  fig.path = "../outputs/figures/",
+  fig.width = 7,
+  fig.height = 5
+)
+library(dplyr)
+library(tidyverse)
+library(ggplot2)
+library(faraway)
+library(knitr)
+library(kableExtra)
+```
+
+```{r, echo=FALSE, include=FALSE}
+# Read in Premier League files
+prem_14_15 = read.csv("../data/prem_14_15.csv")
+prem_15_16 = read.csv("../data/prem_15_16.csv")
+prem_16_17 = read.csv("../data/prem_16_17.csv")
+prem_17_18 = read.csv("../data/prem_17_18.csv")
+prem_18_19 = read.csv("../data/prem_18_19.csv")
+prem_19_20 = read.csv("../data/prem_19_20.csv")
+prem_20_21 = read.csv("../data/prem_20_21.csv")
+prem_21_22 = read.csv("../data/prem_21_22.csv")
+prem_22_23 = read.csv("../data/prem_22_23.csv")
+prem_23_24 = read.csv("../data/prem_23_24.csv")
+prem_24_25 = read.csv("../data/prem_24_25.csv")
+```
+
+
+```{r, echo=FALSE, include=FALSE}
+# Append each file to create one large Data set
+prem = bind_rows(
+  prem_14_15,
+  prem_15_16,
+  prem_16_17,
+  prem_17_18,
+  prem_18_19,
+  prem_19_20,
+  prem_20_21,
+  prem_21_22,
+  prem_22_23,
+  prem_23_24,
+  prem_24_25)
+```
+
+```{r, echo=FALSE, include=FALSE}
+# Clean the data set for all N/A values for variables that will be required for study
+prem_clean = prem %>%
+  drop_na(
+    FTHG, FTAG, FTR,
+    HS, HST, HC, AS, AST, AC, HF, HY, HR,
+    FTAG, AS, AST, AC, HS, HST, HC, AF, AY, AR)
+```
+
+```{r, echo=FALSE, include=FALSE}
+# Mutate rows to create separate observations for both home and away teams from the clean data
+prem_long = prem_clean %>%
+  # Home team row
+  mutate(
+    team = HomeTeam,
+    opponent = AwayTeam,
+    goals_for = FTHG,
+    goals_against = FTAG,
+    shots = HS,
+    shots_on_target = HST,
+    corners = HC,
+    shots_faced = AS,
+    shots_on_target_faced = AST,
+    corners_conceded = AC,
+    fouls = HF,
+    yellows = HY,
+    reds = HR,
+    home = 1
+  ) %>%
+  select(Date, team, opponent, goals_for, goals_against,
+         shots, shots_on_target, corners, shots_faced, shots_on_target_faced, corners_conceded, fouls, yellows, reds, home) %>%
+  
+  bind_rows(
+    # Away team row
+    prem_clean %>%
+      mutate(
+        team = AwayTeam,
+        opponent = HomeTeam,
+        goals_for = FTAG,
+        goals_against = FTHG,
+        shots = AS,
+        shots_on_target = AST,
+        corners = AC,
+        shots_faced = HS,
+        shots_on_target_faced = HST,
+        corners_conceded = HC,
+        fouls = AF,
+        yellows = AY,
+        reds = AR,
+        home = 0
+      ) %>%
+      select(Date, team, opponent, goals_for, goals_against,
+             shots, shots_on_target, corners, shots_faced, shots_on_target_faced, corners_conceded, fouls, yellows, reds, home)
+  )
+```
+
+```{r, echo=FALSE, include=FALSE}
+# Create Clean Sheet Response variable
+prem_long = prem_long %>%
+  mutate(clean_sheet = ifelse(goals_against == 0, 1, 0))
+```
+
+
+# Abstract:
+
+This project investigates the factors that influence the likelihood of a Premier League team keeping a clean sheet using a Binomial GLM model. Match variables, including shots, shots on target, corners, yellow cards, red cards, and contextual factors such as home advantage, were analysed to identify their contribution to defensive outcomes. The final model revealed that the quality and volume of shots faced were the strongest determinants of clean sheet probability, with shots on target faced generating the largest negative effect on clean sheet probability. A significant interaction between shots faced and shots on target faced highlighted the compounding impact of sustained defensive pressure. Additional predictors, including yellow and red cards and home advantage, also played meaningful roles, while attacking dominance provided a smaller but not negatable defensive benefit. Model diagnostics indicated no major violations of GLM assumptions and confirmed the stability of the fitted coefficients. Overall, the project illustrates that clean sheets and achieving them are not the result of any single factor, but however arise from a combination of defensive pressure, player discipline, attacking threat, and contextual factors.
+
+# Introduction:
+
+A ‘clean sheet’ is a widely used football statistic that records when a team prevents their opponent from scoring across a full match. It is an important defensive performance indicator, as it directly reflects a team’s ability to deny their opposition from scoring across a full 90-minute match. By understanding factors within a match that influence clean sheet outcomes, we can provide valuable insight for tactical analysis, individual and team performance evaluation, and further predictive modelling. In this study, I conduct an observational analysis using match data from the previous ten seasons of the English Premier League (2014/15-2024/25) to investigate which variables most prominently affect the likelihood of a team keeping a clean sheet.
+
+Clean sheets are highly valued and celebrated by both fans and players alike [1], carrying huge weight on match results. They are typically attributed to the goalkeeper[2]; however, the defence and entire team is accountable for defensive strength. Clean sheets also contribute to accolades such as the Premier League Golden Glove and the Yashin Trophy, both of which reward goalkeepers with the highest number of clean sheets across a competition. 
+
+The dataset used in this study contains 4180 matches, each with a range of match statistics reflecting defensive pressure, offensive activity, player discipline, and contextual factors. These variables form a basis from which we can construct a Generalised Linear Model (GLM) with a Binomial Response. The response variable of the model will be whether a team kept a clean sheet, either ‘Yes’, or ‘No’. The aim of this study is to quantify how different match events and aspects of a football match contribute to defensive success and to identify the most influential predictors of achieving this success.
+
+# Observational Design:
+
+## Aim:
+This study adopts an observational design utilising historical match data from the English Premier League. The aim of the study is to identify which match variables most predominately influence the likelihood of a team keeping a clean sheet.
+
+## Data Collection Method and Processing:
+
+The data was obtained through ‘Football-Data.co.uk’[3], which contains csv files for individual seasons of the top 5 leagues in English Football (Premier League included) from the 2005/06 until present day. Each season was downloaded from the site individually. All data used was collected from publicly available match statistics, and no human participants were surveyed, adhering to the ethical requirements of this project. 
+
+After downloading 11 seasons of data, I collated all matches into one file which is the dataset used for this study. In the dataset contains 4180 matches, with each match contributing two team match observations. Team match observations were required to integrate the home or away variable explained further in the report.
+
+To use both teams each match observation needed to be reshaped into two separate rows, one for each team. The ‘mutate()’ function from the ‘dplyr’ package in R was used to separate teams into home and away, as well as combining only relevant match events into an observation.  
+
+```{r, echo=FALSE}
+# Variable Description Table
+variable_table <- data.frame(
+  Variable = c(
+    "team", "opponent", "goals_for", "goals_against",
+    "shots", "shots_on_target", "corners",
+    "shots_faced", "shots_on_target_faced", "corners_conceded",
+    "fouls", "yellows", "reds", "home"
+  ),
+  Variable_Type = c(
+    "Categorical", "Categorical", "Numerical", "Numerical",
+    "Numerical", "Numerical", "Numerical",
+    "Numerical", "Numerical", "Numerical",
+    "Numerical", "Numerical", "Numerical", "Categorical (Binary)"
+  ),
+  Description = c(
+    "Name of team for which observation was recorded",
+    "Name of opposing team for which observation was recorded",
+    "Number of goals scored by the team in a match",
+    "Number of goals conceded by the team in a match",
+    "Number of shots taken by the team during a match",
+    "Number of shots taken by the team that resulted in either a save or a goal",
+    "Number of attacking corners won by the team during a match",
+    "Number of opposition shots taken during a match",
+    "Number of opposition shots taken that resulted in either a save or a goal during a match",
+    "Number of corners conceded by the team during a match",
+    "Number of fouls committed by the team during a match",
+    "Number of yellow cards received by the team during a match",
+    "Number of red cards received by the team during a match",
+    "Indicator taking value ‘1’ if team played at home, ‘0’ if team played away"
+  )
+)
+
+# Export table as HTML
+variable_table %>%
+  kable(format = "html",caption = "Variable Descriptions for Model Dataset") %>%
+  kable_styling(full_width = FALSE) %>%
+  save_kable("../outputs/tables/variable_description_table.html") 
+```
+
+
+
+A clean sheet response variable was also created, which will be true if goals_against = 0, otherwise the variable will be false.
+
+
+## Exploratory Data Analysis:
+
+
+### Distribution of Clean Sheets:
+```{r, echo=FALSE}
+# Prepare data with labels and counts
+plot_data <- prem_long %>%
+  mutate(clean_sheet = factor(clean_sheet, labels = c("No", "Yes"))) %>%
+  count(clean_sheet)
+
+ggplot(plot_data, aes(x = clean_sheet, y = n)) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = n),
+    vjust = -0.5,
+    size = 5
+  ) +
+  labs(
+    x = "Clean Sheet",
+    y = "Count",
+    title = "Distribution of Clean Sheets"
+  ) +
+  ylim(0, max(plot_data$n) * 1.15) +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+We find that a clean sheet for either team only occurred 2271 times across the 11-season period, leading to approx. 27% of matches finishing with one team not conceding a goal. This indicates that a clean sheet is a relatively rare occurrence in the Premier League, and the imbalance is important to recognise as this may contribute to a more sensitive statistical model when it is created.  
+
+
+### Home VS Away clean sheet rate:
+```{r, echo=FALSE}
+# Compute proportions for labels
+plot_data <- prem_long %>%
+  mutate(
+    home = factor(home, labels = c("Away", "Home")),
+    clean_sheet = factor(clean_sheet, labels = c("No", "Yes"))
+  ) %>%
+  count(home, clean_sheet) %>%
+  group_by(home) %>%
+  mutate(prop = n / sum(n))
+
+ggplot(plot_data, aes(x = home, y = prop, fill = clean_sheet)) +
+  geom_col(position = "fill") +
+  geom_text(
+    aes(label = scales::percent(prop, accuracy = 1)),
+    position = position_fill(vjust = 0.5),
+    color = "black",
+    size = 4.5
+  ) +
+  labs(
+    x = "Home Team Status",
+    y = "Proportion",
+    fill = "Clean Sheet",
+    title = "Clean Sheet Rate: Home vs Away"
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+This plot compares the percentages of clean sheets achieved by both home and away teams throughout the 10-year period. The plot depicts a clear difference in outcome based on the match location. Teams that are playing at home keep a clean sheet in approx. 31% of matches, whilst away teams only achieve this 23% of the time. This suggests that home advantage has a tangible effect on defensive outcomes, with teams playing at home more likely to prevent opposition teams from scoring, suggesting that the home variable may play an important role in the prediction of clean sheet outcomes.
+
+
+### Shots VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(shots, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Shots Taken",
+       x = "Shots Taken",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The above plot illustrates the relationship between the number of shots taken by a team and the predicted probability of keeping a clean sheet. The plot depicts a strong positive association, as the number of shots taken increases, the more likely a team is to keep a clean sheet. This effect is moderate; however, this trend is expected when thinking through a match logically. Teams that are generating more shots at their opponent are likely to be stronger, generate more offensive pressure on their opponent, and spend less time defending, therefore reducing the opportunities for their opponents to create shooting opportunities themselves. Overall, this suggests that evidence that strong attacking statistics may help predict clean sheet outcomes.
+
+
+### Shots on Target VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(shots_on_target, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Shots on Target",
+       x = "Shots on Target",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The plot shows the relationship between the number of shots on target a team takes and the predicted probability of keeping a clean sheet. The trend is clearly positively associated, with the more shots on target a team can generate, the more likely achieving a clean sheet becomes. This is very similar to the previous shots vs cleans sheets plot; however, this is more pronounced, requiring a much smaller number of shots to influence clean sheet probability. This suggests that teams that create many high-quality scoring opportunities tend to dominate the match, leading to much less defensive pressure and limiting the oppositions own opportunities to score.  
+
+### Corners VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(corners, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Corners",
+       x = "Number of Corners",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The above plot displays the relationship between the number of corners a team wins and the predicted probability of keeping a clean sheet. The trend is positively sloped, which indicates that teams that are winning more corners are slightly more likely to prevent their opponents from scoring. This coincides with the previous plots, aligning with the notion that teams that generate frequent offensive pressure spend less time defending their own goal, and subsequently allow their opponent less opportunity to score. However, there is a large amount of variability within the prediction, suggesting that the prediction doesn’t have a high amount of precision, which means that corners may act as a proxy for attacking actions rather than having a direct influence over clean sheet outcomes.
+
+### Shots Faced VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(shots_faced, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Shots Faced",
+       x = "Number of Shots Faced",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The plot illustrates a strong negative relationship between the number of shots against a team during a match and the probability of keeping a clean sheet. As the number of shots faced increases, the likelihood of preventing the opposition from scoring decreases significantly. This is expected as teams who allow many scoring opportunities for the opposition expose themselves to higher defensive pressure, and in turn have a much greater risk of conceding a goal. The confidence band being very narrow suggests that the estimation provided is precise, so we can confidently predict shots faced as a key variable within the model. 
+
+### Shots on Target Faced VS Clean Sheet Distribution:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(factor(clean_sheet), shots_faced)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(x = "Clean Sheet", y = "Shots on Target Faced",
+       title = "Shots on Target Faced vs Clean Sheet")
+```
+
+The above box plot displays the distribution of shots on target against the observation team where the team kept a clean sheet and those where they did not. There is a clear contrast between the outcomes, with teams that were unable to achieve a clean sheet typically facing more shots on target. The distribution that achieved a clean sheet contains a noticeably lower median, and a slightly smaller interquartile range. The plot emphasizes a strong association with allowing shots on target and conceding a goal, with separation between distributions potentially signifying a large influence for shots on target faced as a predictor in the GLM.
+
+### Corners Conceded VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(corners_conceded, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Corners Conceded",
+       x = "Corners Conceded",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The Plot displays a clear negative relationship between the number of corners a team concedes during a match and the probability of keeping a clean sheet. As the number of corners conceded increases, the likelihood of stopping the opposition from scoring at all decreases significantly. The pattern presented is consistent with a higher number of corners conceded reflecting a larger amount of defensive pressure being applied to the observation team. However, the confidence band is very large, indicating that this measure is more general, like corners for a team, may be more of a proxy measurement rather than applying a direct impact upon clean sheet outcomes.
+
+### Fouls vs Clean Sheet Distribution:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(factor(clean_sheet), fouls)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(x = "Clean Sheet", y = "Number of fouls",
+       title = "Fouls vs Clean Sheet")
+```
+
+The boxplot compares the distribution of fouls committed by observation teams where a clean sheet was achieved, and where it was not. The two distributions are very similar, with teams that achieve a clean sheet committing a lower median number of fouls during a match. With very ranges and outliers, the pattern presented suggests that the use of fouls as a predictor may not be meaningful when used to predict whether a given team will keep a clean sheet. Contextually, fouls can be committed across all areas of the playing surface, with some leading to dangerous free kicks, whilst others occurring far away from the team’s goal not posing a threat.
+
+### Yellow Cards VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(yellows, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Yellow Cards",
+       x = "Number of Yellow Cards",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The plot illustrates a strong negative relationship between the number of yellow cards received by a team and their probability of keeping a clean sheet. The number of yellow cards increase the likelihood of preventing the opposition from scoring steadily decreases. This is consistent with poorly disciplined teams place additional pressure upon their defence, and players who receive a yellow card must be much more careful when committing tackles as to avoid receiving a red card. There is a large variability within the confidence band especially towards the higher numbers, however this is likely due to there being few observations with so many yellow cards for a team, rather than their inability to predict clean sheet outcomes.
+
+### Red Cards VS Clean Sheet Probability:
+```{r, echo=FALSE}
+ggplot(prem_long, aes(reds, clean_sheet)) +
+  geom_smooth(method = "glm",
+              method.args = list(family = "binomial"),
+              color = "firebrick") +
+  labs(title = "Clean Sheet Probability vs Red Cards",
+       x = "Number of Red Cards",
+       y = "Probability of Clean Sheet") +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The above plot demonstrates a strong negative relationship between the number of red cards a team receives and their probability of keeping a clean sheet. A single red card alone drops the probability of a clean sheet by more than 10%, which reflects the large disadvantage to teams who receive a red card, having to finish the match with one less player than their opposition. There was also one instance where the observed team received 2 red cards, which dramatically reduces their chances of keeping a clean sheet. Like yellow cards, receiving a red card is a rare event and as such there is room for a lot of variability within the prediction provided. Although rare events, a red cards effect on defensive performance is clear, and as such it is likely a strong predictor for the GLM.
+
+
+# Statistical Analysis:
+
+## Model Building:
+
+The final model was constructed by first creating a ‘full_model’ with all variables, as well as interaction terms for shots and shots on target (both for and against). The step() function was then utilised to apply stepwise regression to derive a ‘best_model’ which was then used for assessing each predictor.
+
+The base logistic regression formula is:
+$$
+\text{logit}(\pi_i)
+= \log\left(\frac{\pi_i}{1 - \pi_i}\right)
+= \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \cdots + \beta_n X_n
+$$
+Where:
+
+- $\pi_i$ is the probability of keeping a clean sheet $i$
+- $\beta_0$ is the intercept
+- $\beta_i$ is the coefficient for predictor $X_i$, where $i = 1, \dots, n$
+- $X_i$ represents the value of predictor $i$ for a given observation
+- $\text{logit}(\pi_i)$ is the natural logarithm of the odds of success
+
+
+```{r, echo=FALSE, include=FALSE}
+# Create Full model
+full_model <- glm(
+  clean_sheet ~ shots_on_target + shots + corners + shots_faced + shots_on_target_faced + corners_conceded + fouls + yellows + reds + home + shots * shots_on_target + shots_faced * shots_on_target_faced,
+  family = binomial,
+  data = prem_long
+)
+
+summary(full_model)
+```
+
+We can then use the step() function to improve the model by removing any predictors that are increase the AIC score.
+
+```{r, echo=FALSE, include=FALSE}
+# Step() function
+model_step = step(full_model)
+summary(model_step)
+# Apply best model after step as 'best model'
+best_model = model_step
+```
+
+Below is the final model summary table after stepwise regression was applied:
+
+```{r, echo=FALSE}
+# Summary of best Model
+summary(best_model)
+```
+
+Applying this formula to the model, additionally accounting for interaction effects results in a final logistic regression with 9 variables and one interaction:
+
+$$
+\text{logit}(\pi_i)
+= \beta_0
++ \beta_1 X_{1i}
++ \beta_2 X_{2i}
++ \beta_3 X_{3i}
++ \beta_4 X_{4i}
++ \beta_5 X_{5i}
++ \beta_6 X_{6i}
++ \beta_7 X_{7i}
++ \beta_8 X_{8i}
++ \beta_9 X_{9i}
++ \beta_{10} (X_{4i} \times X_{5i})
+$$
+
+
+
+
+Observing the Analysis of Deviance Table and Drop in Deviance Test we find that all predictors meaningfully contribute to the prediction power of the model and explain variation in clean sheet outcomes.
+
+```{r, echo=FALSE}
+# Analysis of Deviance test
+anova(best_model, test = "Chisq")
+```
+
+```{r, echo=FALSE}
+# Drop in Deviance Test
+drop1(best_model, test = "Chisq")
+```
+
+## Interpretation:
+
+The coefficients of the model have been interpreted in the following table:
+(Note: coefficients represent the changes to the log-odds for each predictor holding all other variables constant)
+
+```{r, echo=FALSE}
+# Coefficient Interpretation Table
+coef_table <- data.frame(
+  Coefficient = c(
+    "Intercept",
+    "Shots_on_target",
+    "Shots",
+    "Corners",
+    "Shots_faced",
+    "Shots_on_target_faced",
+    "Corners_conceded",
+    "Yellows",
+    "Reds",
+    "Home",
+    "Shots_faced:shots_on_target_faced"
+  ),
+  Estimate = c(
+    1.517,
+    0.041,
+    -0.012,
+    -0.028,
+    -0.038,
+    -0.839,
+    0.082,
+    -0.106,
+    -0.502,
+    0.228,
+    0.017
+  ),
+  P_Value = c(
+    "<2e-16",
+    "0.007",
+    "0.132",
+    "0.014",
+    "0.001",
+    "<2e-16",
+    "3e-12",
+    "2.07e-6",
+    "0.0003",
+    "8.36e-5",
+    "<2e-16"
+  ),
+  Interpretation = c(
+    "The intercept represents the baseline log-odds of keeping a clean sheet for any given team",
+    "Teams that generate more shots on target are slightly more likely to keep a clean sheet",
+    "Once shots on target are accounted for, total shots do not meaningfully influence clean sheet probability",
+    "Teams that win more corners are associated with a slight decrease in clean sheet probability",
+    "The more shots a team faces, the more unlikely it is to keep a clean sheet",
+    "Facing accurate shots from the opposition dramatically reduces clean sheet probability",
+    "Teams that concede more corners are associated with a slight increase in clean sheet probability",
+    "Receiving yellow cards reduces clean sheet probability",
+    "Receiving a red card has a large negative effect on clean sheet probability",
+    "Home teams have a greater likelihood of keeping a clean sheet",
+    "The interaction term emphasizes the negative impact of facing a high number of shots"
+  )
+)
+
+# Export table as HTML
+coef_table %>%
+  kable(format = "html", caption = "Coefficient Estimates and Interpretations") %>%
+  kable_styling(full_width = FALSE) %>%
+  column_spec(1, width = "4cm") %>%   
+  column_spec(2, width = "2cm") %>%   
+  column_spec(3, width = "2.5cm") %>% 
+  column_spec(4, width = "8cm") %>% 
+  save_kable("../outputs/tables/coef_interpretation_table.html")    
+```
+
+
+## Diagnostic and Effect Plots:
+
+### Residuals VS Fitted:
+```{r, echo=FALSE}
+plot(best_model, which = 1)
+```
+
+The Residuals vs Fitted plot depicts two curved bands which can be expected in logistic regression due to the fitted values being bounded between 0 and 1. However the slight curve may suggest a possible violation of the linearity assumption, which indicates that the relationship between the predictors and the log-odds of the response variable may not be adequately captured. The red line is very flat, indicating no heteroscedasticity.
+
+### Half-Normal Plot of Deviance Residuals:
+```{r, echo=FALSE}
+halfnorm(residuals(best_model, type = "deviance"),
+         main = "Half-normal plot of deviance residuals")
+```
+
+The Half normal plot of deviance residuals shows that the deviance residuals from the model align closely with the expected half-normal distribution. With a small number of residuals deviating from the general straight line at the upper tail, we can be confident that the model fits the data well. There are no major non-linearities, such as curvature, clustering, or large amounts of deviation from the expected line.
+
+### QQ-Plot:
+```{r, echo=FALSE}
+plot(best_model, which = 2)
+```
+
+The Q-Q Residuals plot illustrates the standardised residuals aligning very closely with the theoretical quantiles expected with the model. There is no strong curvature, S-shape, or other deviant pattern. There are some slight deviations at the upper tail, however, overall, the plot depicts the model fitting well for our data.
+
+### Cook's Distance:
+```{r, echo=FALSE}
+plot(best_model, which = 4)
+```
+
+The Cook’s Distance plot shows that while there a small number of observations with higher influence, none of these outliers appear to be anywhere close to a cook’s distance of 0.5, indicating that they do not have significant impact on estimated coefficients.
+
+# Discussion:
+
+From the analysis, the model predicts that clean sheets are predominantly determined by the intensity of defensive pressure the observed team is under. Teams who are under higher pressure exhibit higher numbers of shots faces, shots on target faced, and corners conceded. Team discipline also plays an important role as the accumulation of yellow and red cards can significantly limit the defensive capabilities of a defence and place additional stress upon teams. Home advantage was also seen to influence clean sheet outcomes, with a noticeably higher amount of home teams achieving clean sheets.  Attacking threat and dominance also provides a small defensive benefit, mainly due to teams that see larger offensive numbers, requiring less time to defend themselves. Our interaction term also manages to capture the compounding effect of defensive pressure and shot volume, improving the capability and insight of the proposed model.
+
+From the results of our model, we see that shot quality faced is the strongest determinant of keeping a clean sheet. If a team can limit their opponent to minimal or no high-quality scoring opportunities, their probability of keeping a clean sheet dramatically improves. This is especially true when applying the context of the model, with the Premier League containing some of the best football players I the world, conceding high-quality chances is a recipe for failure when the goal is to keep a clean sheet. We also find that the shot volume a team faces is very important to the model, displayed through the interaction term. As a team faces more shots, whether accurate or not, defensive pressure is compounded and the likelihood of keeping a clean sheet diminishes significantly.  
+
+There were a couple of surprising results, particularly with corners conceded having a small positive coefficient. Although initially appearing counter-intuitive, teams that concede more corners may be doing so by limiting potential high-quality scoring opportunities. Corners are also often low-quality opportunities to score, especially when compared to generic open-play scoring chances. Similarly, in the final model, shots for the team were not deemed a statistically significant predictor. This highlights to us that shot quantity alone is not an important predictor of clean sheet success, but enough of an influence to retain its place after the stepwise regression.
+
+There are some limitations to the model that will affect the results. In the Premier League, some teams have a higher defensive quality than others with some teams boasting the best defenders and goalkeepers in the world, however the model created treats each match and team as independent observations. We also were unable to account for and tactical information such as team formation and weather, both of which may alter results and better reflect individual matches. Finally, shot location and quality was not implemented, and as such we treated each shot with the same value no matter where it was taken.
+
+Further study of this concept could incorporate different football leagues such as the ‘Bundesliga’, ‘Ligue 1’, or ‘La Liga’, representing Germany, France, and Spain respectively. To better understand and improve the shot predictors, the use of ‘Expected Goals’ (XG) could be implemented to give a better understanding of shot locations, quality, and outcomes to better understand shots as a clean sheet predictor. Use of alternative models may also prove fruitful, as the diagnostics hinted that the relationship between the predictors and the log-odds of the response variable may not have be adequately captured.
+
+# Conclusion:
+
+This project developed a Binomial GLM model to identify the key factors that influence the likelihood of a Premier League team keeping a clean sheet. Following analysis, we determined that strong defensive outcomes are primarily driven by the quality and volume of shots faced during a match, with shots on target faced as the strongest predictor of clean sheet outcomes. The interaction effect between shots faced and shots on target faced highlighted the compounding effected of sustained defensive pressure, with teams much more likely to concede with large volumes of shots faced. Factors such as yellow and reds cards, combined with home advantage also contribute meaningfully, whilst offensive threat provided a small increase in likelihood in clean sheet probability.
+
+Model diagnostics indicated that the fitted model was appropriate for the data, as no major violations of GLM assumptions occurred, however there was a slight curve on the Residuals VS Fitted plot. Although there are limitations to what the model was able to utilise in predictions, the output provided is coherent and easily interpretable in the context of the Premier League and Football as a whole. In future, integration of XG or shot mapping could significantly improve the model through the shots faced and shots on target faced predictors. Also applying this model to a different league and comparing results would be a positive application of the current model structure.
+
+Overall, the project illustrates that clean sheets and achieving them are not the result of any single factor, but however arise from a combination of defensive pressure, player discipline, attacking threat, and contextual factors such as home advantage. 
+
+# References:
+
+[1] Footballizer. (n.d.). Clean sheet - footballizer. Footballizer. https://www.footballizer.com/academy/clean-sheet/
+
+[2] Akin, T. (2021, October 16). What is a clean sheet in soccer? Eco Sports. https://ecosports.com/blogs/vegan-athletes/what-is-a-clean-sheet-in-soccer
+
+[3] England football results betting odds | Premiership results & betting Odds. (n.d.). https://www.football-data.co.uk/englandm.php
+# Appendix:
+
+## Data Processing:
+
+```{r}
+# Read in Premier League files
+prem_14_15 = read.csv("../data/prem_14_15.csv")
+prem_15_16 = read.csv("../data/prem_15_16.csv")
+prem_16_17 = read.csv("../data/prem_16_17.csv")
+prem_17_18 = read.csv("../data/prem_17_18.csv")
+prem_18_19 = read.csv("../data/prem_18_19.csv")
+prem_19_20 = read.csv("../data/prem_19_20.csv")
+prem_20_21 = read.csv("../data/prem_20_21.csv")
+prem_21_22 = read.csv("../data/prem_21_22.csv")
+prem_22_23 = read.csv("../data/prem_22_23.csv")
+prem_23_24 = read.csv("../data/prem_23_24.csv")
+prem_24_25 = read.csv("../data/prem_24_25.csv")
+```
+
+
+```{r}
+# Append each file to create one large Data set
+prem = bind_rows(
+  prem_14_15,
+  prem_15_16,
+  prem_16_17,
+  prem_17_18,
+  prem_18_19,
+  prem_19_20,
+  prem_20_21,
+  prem_21_22,
+  prem_22_23,
+  prem_23_24,
+  prem_24_25)
+```
+
+```{r}
+# Clean the data set for all N/A values for variables that will be required for study
+prem_clean = prem %>%
+  drop_na(
+    FTHG, FTAG, FTR,
+    HS, HST, HC, AS, AST, AC, HF, HY, HR,
+    FTAG, AS, AST, AC, HS, HST, HC, AF, AY, AR)
+```
+
+```{r}
+# Mutate rows to create separate observations for both home and away teams from the clean data
+prem_long = prem_clean %>%
+  # Home team row
+  mutate(
+    team = HomeTeam,
+    opponent = AwayTeam,
+    goals_for = FTHG,
+    goals_against = FTAG,
+    shots = HS,
+    shots_on_target = HST,
+    corners = HC,
+    shots_faced = AS,
+    shots_on_target_faced = AST,
+    corners_conceded = AC,
+    fouls = HF,
+    yellows = HY,
+    reds = HR,
+    home = 1
+  ) %>%
+  select(Date, team, opponent, goals_for, goals_against,
+         shots, shots_on_target, corners, shots_faced, shots_on_target_faced,
+         corners_conceded, fouls, yellows, reds, home) %>%
+  
+  bind_rows(
+    # Away team row
+    prem_clean %>%
+      mutate(
+        team = AwayTeam,
+        opponent = HomeTeam,
+        goals_for = FTAG,
+        goals_against = FTHG,
+        shots = AS,
+        shots_on_target = AST,
+        corners = AC,
+        shots_faced = HS,
+        shots_on_target_faced = HST,
+        corners_conceded = HC,
+        fouls = AF,
+        yellows = AY,
+        reds = AR,
+        home = 0
+      ) %>%
+      select(Date, team, opponent, goals_for, goals_against,
+             shots, shots_on_target, corners, shots_faced,
+             shots_on_target_faced, corners_conceded, fouls, yellows, reds, home)
+  )
+```
+
+```{r}
+# Create Clean Sheet Response variable
+prem_long = prem_long %>%
+  mutate(clean_sheet = ifelse(goals_against == 0, 1, 0))
+```
